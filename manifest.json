@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Vdownload",
+  "name": "MemeGrab",
   "version": "1.10.0",
-  "description": "Adds a Download button to videos and GIFs.",
+  "description": "Download videos, GIFs and images, and turn them into memes.",
   "minimum_chrome_version": "102",
   "permissions": ["downloads", "storage", "webRequest", "declarativeNetRequestWithHostAccess"],
   "host_permissions": ["<all_urls>"],

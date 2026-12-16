@@ -1,4 +1,4 @@
-# Vdownload
+# MemeGrab
 
 A Chrome / Edge extension that puts a Download button on videos and GIFs.
 
@@ -40,3 +40,7 @@ reloading that page cancels it. The same editor works on your own files by openi
 - DASH (.mpd) streams.
 
 Download only what you have the right to save.
+
+## License
+
+[MIT](LICENSE)
