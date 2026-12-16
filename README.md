@@ -1,4 +1,4 @@
-# Any Video Downloader and Meme Creator
+# Video Downloader + Meme Creator
 
 A Chrome / Edge extension that puts a Download button on videos and GIFs.
 
