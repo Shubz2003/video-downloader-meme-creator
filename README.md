@@ -1,4 +1,4 @@
-# MemeGrab
+# Any Video Downloader and Meme Creator
 
 A Chrome / Edge extension that puts a Download button on videos and GIFs.
 

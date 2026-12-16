@@ -1,4 +1,4 @@
-// The meme editor. Used by index.html and by the MemeGrab extension's popup.
+// The meme editor. Used by index.html and by the Any Video Downloader and Meme Creator extension's popup.
 // createMemeEditor(element, videoBlob, { name, closeLabel, onClose, onSave }) returns { destroy() }.
 
 function paintMeme(ctx, video, texts, caps, barHeight) {
