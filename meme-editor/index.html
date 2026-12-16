@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video Meme Maker</title>
+<style>
+  :root { color-scheme: dark; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 15px/1.4 system-ui, sans-serif; background: #111113; color: #eee; }
+  header { padding: 14px 20px; border-bottom: 1px solid #33333a; font-weight: 700; font-size: 17px; }
+  .file { display: inline-block; font-weight: 600; border-radius: 8px; padding: 10px 16px; cursor: pointer; background: #facc15; color: #111; }
+  #drop { margin: 40px auto; max-width: 620px; border: 2px dashed #33333a; border-radius: 14px; padding: 70px 20px; text-align: center; }
+  #drop.over { border-color: #facc15; }
+</style>
+</head>
+<body>
+<header>Video Meme Maker</header>
+
+<div id="drop">
+  <p>Drop a video or picture here</p>
+  <label class="file">Choose file<input id="file" type="file" accept="video/*,image/*" hidden></label>
+</div>
+
+<div id="holder"></div>
+
+<script src="gif.js"></script>
+<script src="editor.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let editor = null;
+
+function load(file) {
+  if (!file) return;
+  editor?.destroy();
+  $('drop').hidden = true;
+  editor = createMemeEditor($('holder'), file, { closeLabel: 'Use another file', onClose: () => $('file').click() });
+}
+$('file').onchange = (e) => { load(e.target.files[0]); e.target.value = ''; };
+addEventListener('dragover', (e) => { e.preventDefault(); $('drop').classList.add('over'); });
+addEventListener('dragleave', () => $('drop').classList.remove('over'));
+addEventListener('drop', (e) => {
+  e.preventDefault();
+  $('drop').classList.remove('over');
+  load(e.dataTransfer.files[0]);
+});
+</script>
+</body>
+</html>
