@@ -18,6 +18,8 @@ function parsePlaylist(text, baseUrl) {
   let nextOffset = 0;
   let encrypted = false;
   let ended = false;
+  let seconds = 0;
+  let length = 0;
 
   const toRange = (value) => {
     const [length, offset] = value.split('@').map(Number);
@@ -37,6 +39,10 @@ function parsePlaylist(text, baseUrl) {
       const a = parseAttrs(line.slice(11));
       segments.push({ url: abs(a.URI), range: a.BYTERANGE ? toRange(a.BYTERANGE) : null, init: true });
     } else if (line.startsWith('#EXT-X-BYTERANGE:')) range = toRange(line.slice(17));
+    else if (line.startsWith('#EXTINF:')) {
+      length = parseFloat(line.slice(8)) || 0;
+      seconds += length;
+    }
     else if (line === '#EXT-X-ENDLIST') ended = true;
     else if (!line.startsWith('#')) {
       if (stream) {
@@ -48,13 +54,13 @@ function parsePlaylist(text, baseUrl) {
         });
         stream = null;
       } else {
-        segments.push({ url: abs(line), range });
+        segments.push({ url: abs(line), range, duration: length });
         range = null;
       }
     }
   }
   variants.sort((a, b) => b.height - a.height || b.bandwidth - a.bandwidth);
-  return { variants, audio, segments, encrypted, ended };
+  return { variants, audio, segments, encrypted, ended, seconds };
 }
 
 if (typeof module !== 'undefined') module.exports = { parsePlaylist };

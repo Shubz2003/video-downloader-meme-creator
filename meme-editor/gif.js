@@ -2,6 +2,10 @@
 // videoToGif(videoBlob, { aspect, draw }, onProgress) resolves to the GIF blob.
 //   aspect(video) -> width / height of the picture; draw(ctx, video) paints one frame onto ctx.
 const GIF_FPS = 20;
+// A GIF stores every frame as a picture, so size grows with resolution x length. Without limits a 1080p
+// minute-long video becomes hundreds of MB. These keep the file reasonable and still sharp.
+const GIF_MAX_SIDE = 720; // longest side, in pixels
+const GIF_MAX_SECONDS = 30; // only the start of a longer video is used
 // A fixed 4x4 pattern that hides colour banding and stays still from frame to frame.
 const GIF_DITHER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v - 7.5) * 0.9);
 
@@ -132,7 +136,7 @@ async function encodeGif(w, h, total, frame, onProgress = () => {}) {
   return new Blob(parts, { type: 'image/gif' });
 }
 
-async function videoToGif(blob, { aspect = (v) => v.videoWidth / v.videoHeight, draw } = {}, onProgress = () => {}) {
+async function videoToGif(blob, { aspect = (v) => v.videoWidth / v.videoHeight, draw, maxSeconds = GIF_MAX_SECONDS, maxSide = GIF_MAX_SIDE } = {}, onProgress = () => {}) {
   const video = document.createElement('video');
   video.muted = true;
   video.playsInline = true;
@@ -145,15 +149,15 @@ async function videoToGif(blob, { aspect = (v) => v.videoWidth / v.videoHeight, 
 
   try {
     await wait('loadeddata');
-    const { duration } = video;
-    if (!Number.isFinite(duration) || duration <= 0) throw new Error('The length of this video is unknown.');
+    const length = video.duration;
+    if (!Number.isFinite(length) || length <= 0) throw new Error('The length of this video is unknown.');
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const paint = draw || ((c) => c.drawImage(video, 0, 0, c.canvas.width, c.canvas.height));
 
     // Frames are taken by jumping through the video, so this also works in a hidden tab.
     const frame = async (time) => {
-      const target = Math.min(time, duration - 0.001);
+      const target = Math.min(time, length - 0.001);
       if (Math.abs(video.currentTime - target) > 0.0005) {
         const seeked = wait('seeked');
         video.currentTime = target;
@@ -162,8 +166,8 @@ async function videoToGif(blob, { aspect = (v) => v.videoWidth / v.videoHeight, 
       paint(ctx, video);
       return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     };
-    // Full resolution: the longer side matches the video's.
-    const long = Math.max(video.videoWidth, video.videoHeight);
+    const duration = Math.min(length, maxSeconds);
+    const long = Math.min(Math.max(video.videoWidth, video.videoHeight), maxSide);
     const ratio = aspect(video);
     canvas.width = Math.round(ratio >= 1 ? long : long * ratio);
     canvas.height = Math.round(ratio >= 1 ? long / ratio : long);

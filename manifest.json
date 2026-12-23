@@ -1,20 +1,27 @@
 {
   "manifest_version": 3,
   "name": "Video Downloader + Meme Creator",
-  "version": "1.10.0",
+  "version": "1.20.0",
   "description": "Download videos, GIFs and images, and turn them into memes.",
   "minimum_chrome_version": "102",
-  "permissions": ["downloads", "storage", "webRequest", "declarativeNetRequestWithHostAccess"],
-  "host_permissions": ["<all_urls>"],
+  "permissions": [
+    "downloads",
+    "storage",
+    "webRequest",
+    "declarativeNetRequestWithHostAccess",
+    "scripting"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "incognito": "split",
-  "background": { "service_worker": "background.js" },
-  "content_scripts": [
-    {
-      "matches": ["<all_urls>"],
-      "js": ["hls.js", "meme-editor/gif.js", "meme-editor/editor.js", "content.js"],
-      "all_frames": true,
-      "match_about_blank": true,
-      "run_at": "document_idle"
-    }
-  ]
+  "web_accessible_resources": [
+    { "resources": ["stream/*"], "matches": ["<all_urls>"] }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Show download buttons on this page"
+  }
 }

@@ -67,11 +67,21 @@ function memeNote() {
 }
 const warnBeforeLeaving = (e) => { e.preventDefault(); e.returnValue = ''; };
 
+// The type of an animated picture (GIF, WebP, PNG or AVIF) from its first bytes, or null.
+async function animatedType(file) {
+  const text = String.fromCharCode(...new Uint8Array(await file.slice(0, 4096).arrayBuffer()));
+  if (text.startsWith('GIF8')) return 'image/gif';
+  if (text.startsWith('RIFF') && text.slice(8, 12) === 'WEBP' && text.includes('ANIM')) return 'image/webp';
+  if (text.startsWith('\x89PNG') && text.includes('acTL')) return 'image/png';
+  if (text.slice(4, 12) === 'ftypavis') return 'image/avif';
+  return null;
+}
+
 // A still or animated picture as a list of frames, or null if the file is not a picture.
 async function loadPicture(file) {
-  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
-  if (String.fromCharCode(...head) === 'GIF8' && window.ImageDecoder) {
-    const decoder = new ImageDecoder({ data: await file.arrayBuffer(), type: 'image/gif' });
+  const type = window.ImageDecoder && await animatedType(file);
+  if (type) {
+    const decoder = new ImageDecoder({ data: await file.arrayBuffer(), type });
     await decoder.tracks.ready;
     await decoder.completed;
     const frames = [];
@@ -93,6 +103,7 @@ async function loadPicture(file) {
 // Saves a meme made on a picture: JPG for a still one, GIF for an animated one.
 async function savePictureMeme(frames, { texts, caps, width, height, barHeight, name }) {
   const note = memeNote();
+  let failed = false;
   note.textContent = 'Saving meme…';
   if (++memesSaving === 1) addEventListener('beforeunload', warnBeforeLeaving);
   try {
@@ -110,7 +121,7 @@ async function savePictureMeme(frames, { texts, caps, width, height, barHeight, 
         await new Promise((resolve) => setTimeout(resolve));
         paint(frames[n]);
         return { data: ctx.getImageData(0, 0, w, h).data, delay: Math.max(2, Math.round(frames[n].ms / 10)) };
-      }, (part) => { note.textContent = `Saving meme ${Math.round(part * 100)}%`; });
+      }, (part) => { note.textContent = `Saving meme ${Math.round(part * 100)}%. Keep this page open.`; });
     }
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
@@ -118,10 +129,11 @@ async function savePictureMeme(frames, { texts, caps, width, height, barHeight, 
     link.click();
     note.textContent = 'Meme saved to your Downloads folder.';
   } catch (e) {
+    failed = true;
     note.textContent = `Could not save the meme. ${e.message}`;
   } finally {
     if (--memesSaving === 0) removeEventListener('beforeunload', warnBeforeLeaving);
-    setTimeout(() => note.remove(), 6000);
+    setTimeout(() => note.remove(), failed ? 30000 : 6000);
   }
 }
 
@@ -129,23 +141,25 @@ async function savePictureMeme(frames, { texts, caps, width, height, barHeight, 
 // Closing or reloading this page cancels it.
 async function saveMemeInBackground(file, { texts, caps, width, height, barHeight, name }) {
   const note = memeNote();
+  let failed = false;
   note.textContent = 'Saving meme 0%';
   if (++memesSaving === 1) addEventListener('beforeunload', warnBeforeLeaving);
   try {
     const blob = await videoToGif(file, {
       aspect: () => width / height,
       draw: (ctx, video) => paintMeme(ctx, video, texts, caps, Math.round(ctx.canvas.height * barHeight / height)),
-    }, (part) => { note.textContent = `Saving meme ${Math.round(part * 100)}%`; });
+    }, (part) => { note.textContent = `Saving meme ${Math.round(part * 100)}%. Keep this page open.`; });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     link.download = `${name}.gif`;
     link.click();
     note.textContent = 'Meme saved as a GIF in your Downloads folder.';
   } catch (e) {
+    failed = true;
     note.textContent = `Could not save the meme. ${e.message}`;
   } finally {
     if (--memesSaving === 0) removeEventListener('beforeunload', warnBeforeLeaving);
-    setTimeout(() => note.remove(), 6000);
+    setTimeout(() => note.remove(), failed ? 30000 : 6000);
   }
 }
 function createMemeEditor(container, file, { name = 'meme', closeLabel = 'Close', onClose, onSave } = {}) {
@@ -319,16 +333,23 @@ canvas.onpointerup = canvas.onpointercancel = () => { drag = null; };
 $('play').onclick = () => (video.paused ? video.play() : video.pause());
 $('seek').oninput = (e) => { video.currentTime = e.target.value * video.duration; };
 
+const collectJob = () => ({
+  texts: texts.map(({ value, x, y, size, color }) => ({ value, x, y, size, color })),
+  caps: $('caps').checked,
+  width: canvas.width,
+  height: canvas.height,
+  barHeight,
+  name,
+});
+
 $('save').onclick = () => {
-  if (!frames && !video.videoWidth) return;
-  const job = {
-    texts: texts.map(({ value, x, y, size, color }) => ({ value, x, y, size, color })),
-    caps: $('caps').checked,
-    width: canvas.width,
-    height: canvas.height,
-    barHeight,
-    name,
-  };
+  if (!frames && !video.videoWidth) {
+    $('status').textContent = video.error
+      ? 'This browser cannot play this video, so it cannot be made into a meme.'
+      : 'The video is still loading. Wait a moment, then press Save meme again.';
+    return;
+  }
+  const job = collectJob();
   if (frames) savePictureMeme(frames, job);
   else saveMemeInBackground(file, job);
   $('status').textContent = 'Saving in the background. You can carry on.';
@@ -352,6 +373,9 @@ const start = () => {
 video.onerror = () => { $('status').textContent = 'This file cannot be opened, so it cannot be edited.'; };
 video.onloadedmetadata = () => {
   start();
+  if (video.duration > GIF_MAX_SECONDS) {
+    $('status').textContent = `GIFs get very large, so only the first ${GIF_MAX_SECONDS} seconds of this video will be saved.`;
+  }
   video.play().catch(() => {});
 };
 loadPicture(file).catch(() => null).then((picture) => {

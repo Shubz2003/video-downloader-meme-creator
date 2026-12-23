@@ -11,10 +11,33 @@ const read = async (key) => (await chrome.storage.session.get(key))[key];
 
 function classify(url, type) {
   if (/mpegurl/i.test(type) || /\.m3u8(\?|$)/i.test(url)) return 'hls';
+  if (/dash\+xml/i.test(type) || /\.mpd(\?|$)/i.test(url)) return 'dash';
   if (SEGMENT.test(url) || /mp2t|iso\.segment/i.test(type)) return null;
+  if (/^(video|audio)\/(mp4|x-m4a|m4a)/i.test(type) || /\.(m4a)(\?|$)/i.test(url)) return 'file';
   if (/^video\//i.test(type) || /\.(mp4|webm|mov|m4v|mkv|ogv)(\?|$)/i.test(url)) return 'file';
   if (/^image\/gif/i.test(type)) return 'gif';
   return null;
+}
+
+// Many sites play a video by asking for it in byte ranges written into the address (Instagram and Facebook:
+// bytestart and byteend). One such address is a loose piece with no header, which cannot play. Without those
+// parameters the same address gives the whole file. Sites also keep a video's sound in a separate file;
+// this tells which is which, from the content type, the address, or Instagram's "efg" tag.
+function describe(address, type) {
+  const u = new URL(address);
+  let piece = u.searchParams.has('bytestart') || u.searchParams.has('byteend');
+  u.searchParams.delete('bytestart');
+  u.searchParams.delete('byteend');
+  if (/^\d+-\d*$/.test(u.searchParams.get('range') || '')) { u.searchParams.delete('range'); piece = true; }
+
+  let track = null;
+  try {
+    const tag = JSON.parse(atob((u.searchParams.get('efg') || '').replace(/-/g, '+').replace(/_/g, '/'))).vencode_tag || '';
+    track = /audio/i.test(tag) ? 'audio' : 'video';
+  } catch { /* no tag */ }
+  if (!track && /^audio\//i.test(type)) track = 'audio';
+  if (!track && /(^|[/_.\-=&?])audio([/_.\-&=%]|$)/i.test(decodeURIComponent(u.pathname) + u.search)) track = 'audio';
+  return { url: piece ? u.href : address, piece, track };
 }
 
 chrome.webRequest.onHeadersReceived.addListener(
@@ -23,13 +46,14 @@ chrome.webRequest.onHeadersReceived.addListener(
     const header = (name) => d.responseHeaders.find((h) => h.name.toLowerCase() === name)?.value || '';
     const kind = classify(d.url, header('content-type'));
     if (!kind || kind === 'gif') return;
+    const { url, piece, track } = describe(d.url, header('content-type'));
     const size = Number(header('content-range').split('/')[1]) || Number(header('content-length')) || 0;
-    if (kind === 'file' && size && size < 100 * 1024) return; // tiny chunk or placeholder
+    if (kind === 'file' && size && size < 100 * 1024 && !piece && track !== 'audio') return; // tiny chunk or placeholder
 
     locked(async () => {
       const key = tabKey(d.tabId);
-      const list = ((await read(key)) || []).filter((m) => m.url !== d.url);
-      list.unshift({ url: d.url, kind, size, frameId: d.frameId });
+      const list = ((await read(key)) || []).filter((m) => m.url !== url);
+      list.unshift({ url, kind, size, frameId: d.frameId, piece, track });
       await chrome.storage.session.set({ [key]: list.slice(0, MAX_PER_TAB) });
     });
   },
@@ -90,14 +114,64 @@ async function fetchForPage({ url, range, referer }) {
   return { url: res.url, data: btoa(binary) };
 }
 
+// Videos built from many pieces (streams) are handed to the browser's own download list as they arrive:
+// the page sends each piece here, and the browser downloads a stream served by this service worker.
+const sinks = new Map();
+
+self.addEventListener('fetch', (event) => {
+  const id = new URL(event.request.url).pathname.match(/^\/stream\/([\w-]+)$/)?.[1];
+  if (!id) return;
+  const sink = sinks.get(id);
+  event.respondWith(sink
+    ? new Response(sink.readable, {
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(sink.name)}`,
+      },
+    })
+    : new Response('Not found', { status: 404 }));
+});
+
+async function openSink({ name }) {
+  const id = crypto.randomUUID();
+  const sink = { name };
+  sink.readable = new ReadableStream({
+    start(controller) { sink.controller = controller; },
+    cancel() { sinks.delete(id); },
+  });
+  sinks.set(id, sink);
+  return { id, url: chrome.runtime.getURL(`stream/${id}`) };
+}
+
+async function writeSink({ id, data }) {
+  const sink = sinks.get(id);
+  if (!sink) throw new Error('The download was cancelled.');
+  sink.controller.enqueue(new Uint8Array(await (await fetch(`data:application/octet-stream;base64,${data}`)).arrayBuffer()));
+}
+
+function closeSink({ id, error }) {
+  const sink = sinks.get(id);
+  if (!sink) return;
+  sinks.delete(id);
+  try { error ? sink.controller.error(new Error(error)) : sink.controller.close(); } catch { /* already cancelled */ }
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  const sinkJobs = { 'sink-open': openSink, 'sink-write': writeSink, 'sink-close': closeSink, 'sink-ping': () => {} };
+  if (sinkJobs[msg.type]) {
+    Promise.resolve().then(() => sinkJobs[msg.type](msg)).then(
+      (value) => reply({ ok: true, value }),
+      (e) => reply({ ok: false, error: e.message }));
+    return true;
+  }
   if (msg.type === 'media') {
     queue.then(async () => {
       const list = (await read(tabKey(sender.tab.id))) || [];
       const own = list.filter((m) => m.frameId === sender.frameId);
       const found = own.length ? own : list;
       // Streams first: on streaming sites the loose video files are usually ads or previews.
-      reply(found.sort((a, b) => (b.kind === 'hls') - (a.kind === 'hls')));
+      const stream = (m) => m.kind === 'hls' || m.kind === 'dash';
+      reply(found.sort((a, b) => stream(b) - stream(a)));
     });
     return true;
   }
@@ -110,3 +184,22 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return true;
   }
 });
+
+// Nothing is drawn on a page until the toolbar icon is clicked. Clicking again turns it off.
+const SCRIPTS = ['hls.js', 'vendor/mux.min.js', 'merge.js', 'dash.js', 'meme-editor/gif.js', 'meme-editor/editor.js', 'content.js'];
+
+async function toggle(tab) {
+  const target = { tabId: tab.id, allFrames: true };
+  const frames = await chrome.scripting.executeScript({ target, func: () => window.vdownload?.active() ?? null });
+  const on = frames.find((f) => f.frameId === 0)?.result !== true;
+  await chrome.scripting.executeScript({ target, func: (value) => window.vdownload?.set(value), args: [on] });
+  const fresh = frames.filter((f) => f.result === null).map((f) => f.frameId);
+  if (on && fresh.length) {
+    await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: fresh }, files: SCRIPTS });
+  }
+  await chrome.action.setBadgeText({ tabId: tab.id, text: on ? 'ON' : '' });
+  await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: '#facc15' });
+}
+
+// Browser pages such as brave://settings refuse scripts.
+chrome.action.onClicked.addListener((tab) => toggle(tab).catch((e) => console.warn(e.message)));
